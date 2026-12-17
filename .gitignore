@@ -1,0 +1,23 @@
+# Secrets & session (NE JAMAIS committer)
+.env
+auth_info_baileys/
+
+# Données runtime persistées (contiennent numéros/contacts/contenus — PII)
+src/data/ai_config.json
+src/data/authorized_users.json
+src/services/scheduled_tasks.json
+
+# Dépendances & artefacts
+node_modules/
+media/
+*.log
+temp-*.mp3
+yt-dlp
+
+# Téléchargeur MediaPulse : fichiers téléchargés + cache Python
+src/tools/mediapulse/telechargements/
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
