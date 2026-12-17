@@ -16,6 +16,7 @@
 
 import http from "node:http";
 import { log } from "../utils/logger.js";
+import { handlePanelRequest, panelEnabled } from "./webPanel.js";
 
 let server = null;
 let pingTimer = null;
@@ -38,6 +39,14 @@ export function startKeepAlive() {
   const port = Number(process.env.PORT) || 3000;
 
   server = http.createServer((req, res) => {
+    // L'interface web secrète intercepte d'abord ses propres routes ; sinon on
+    // sert la réponse de santé générique (cible du ping anti-veille).
+    try {
+      if (handlePanelRequest(req, res)) return;
+    } catch (e) {
+      log.warn?.(`[webPanel] ${e?.message || e}`);
+    }
+
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
       JSON.stringify({
@@ -53,6 +62,9 @@ export function startKeepAlive() {
   // 0.0.0.0 : nécessaire sur un PaaS (Render écoute sur toutes les interfaces).
   server.listen(port, "0.0.0.0", () => {
     log.success(`[keepAlive] Serveur de santé sur le port ${port}`);
+    if (panelEnabled()) {
+      log.success(`[webPanel] Console secrète active sur /${(process.env.WEB_SECRET_PATH || "").trim()}`);
+    }
   });
 
   server.on("error", (err) => {

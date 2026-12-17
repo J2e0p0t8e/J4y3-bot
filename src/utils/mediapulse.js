@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ffmpegStatic from "ffmpeg-static";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_DIR = path.join(__dirname, "..", "tools", "mediapulse");
@@ -8,6 +9,10 @@ const RUN_PY = path.join(TOOL_DIR, "run.py");
 
 // Binaire Python du serveur (Linux : python3). Surchargeable via .env.
 const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
+
+// Chemin du binaire ffmpeg fourni par ffmpeg-static (ou .env FFMPEG_PATH).
+// Transmis au Python pour la fusion/MP3 car Render n'a pas de ffmpeg systeme.
+const FFMPEG_PATH = process.env.FFMPEG_PATH || ffmpegStatic || "";
 
 /**
  * Traduit un mot-clé utilisateur en format du downloader + nature du média.
@@ -29,7 +34,10 @@ export function resolveFormat(arg) {
  */
 export function telecharger(url, fmt, { timeoutMs = 240000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(PYTHON_BIN, [RUN_PY, url, fmt], { cwd: TOOL_DIR });
+    const child = spawn(PYTHON_BIN, [RUN_PY, url, fmt], {
+      cwd: TOOL_DIR,
+      env: { ...process.env, FFMPEG_PATH },
+    });
 
     let out = "";
     let err = "";

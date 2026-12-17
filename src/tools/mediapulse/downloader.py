@@ -21,6 +21,12 @@ os.makedirs(DOSSIER_TELECHARGEMENTS, exist_ok=True)
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
+# Binaire ffmpeg : fourni par Node via FFMPEG_PATH (paquet npm ffmpeg-static),
+# sinon cherche dans le PATH systeme. Sur Render il n'y a pas de ffmpeg systeme,
+# donc Node transmet le chemin du binaire ffmpeg-static. Utilise pour la fusion
+# video+audio et l'extraction MP3 (yt-dlp) ainsi que la conversion TikTok.
+FFMPEG_BIN = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or "ffmpeg"
+
 
 def assainir_nom_fichier(nom: str) -> str:
     """Nettoie le titre pour créer un nom de fichier Windows valide."""
@@ -215,7 +221,7 @@ def telecharger_tiktok(
                 "message": "Conversion en MP3 haute fidélité (320 kbps)...",
             })
         cmd = [
-            "ffmpeg", "-y", "-i", fichier_temp,
+            FFMPEG_BIN, "-y", "-i", fichier_temp,
             "-vn", "-acodec", "libmp3lame", "-b:a", "320k",
             fichier_final
         ]
@@ -422,6 +428,10 @@ def telecharger(
         opts["external_downloader_args"] = [
             "-x", "16", "-s", "16", "-k", "1M", "--summary-interval=0",
         ]
+
+    # ffmpeg explicite (Render n'a pas de ffmpeg systeme -> binaire ffmpeg-static).
+    if FFMPEG_BIN and FFMPEG_BIN != "ffmpeg":
+        opts["ffmpeg_location"] = FFMPEG_BIN
 
     if format_choisi == "mp3":
         opts["format"] = "bestaudio/best"

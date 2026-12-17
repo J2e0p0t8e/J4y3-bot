@@ -15,6 +15,7 @@ import { handleIncomingMessage } from "./handlers/messageHandler.js";
 import { handleUpsert, handleUpdate } from "./services/antidelete.js";
 import { cachedGroupMetadata, invalidateGroupMetadata } from "./utils/group.js";
 import { rememberMessage, recallMessage } from "./utils/messageStore.js";
+import { setQR, setConnected, setClosed } from "./server/botState.js";
 
 // Cache mémoire pour éviter les boucles de tentatives de messages et désynchronisations Bad MAC
 const msgRetryCounterCache = new NodeCache({ stdTTL: 300, checkperiod: 60 });
@@ -81,10 +82,12 @@ export async function connectToWhatsApp(commandHandler) {
     if (qr) {
       log.qr();
       qrcode.generate(qr, { small: true });
+      setQR(qr); // expose le QR à la console web secrète
     }
 
     if (connection === "close") {
       botReady = false;
+      setClosed();
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
@@ -109,6 +112,7 @@ export async function connectToWhatsApp(commandHandler) {
       }
     } else if (connection === "open") {
       reconnectAttempts = 0;
+      setConnected(sock.user?.id); // informe la console web secrète
       log.success(`🎉 ${config.botName} est connecté à WhatsApp avec succès !`);
 
       botReady = false;
