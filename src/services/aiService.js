@@ -100,6 +100,16 @@ class AIService {
             this.baseURL = process.env.CEREBRAS_BASE_URL || 'https://api.cerebras.ai/v1';
             this.extraHeaders = {};
             this.provider = 'cerebras';
+        } else if (provider === 'nvidia') {
+            const apiKey = process.env.NVIDIA_API_KEY;
+            if (!apiKey) {
+                throw new Error('NVIDIA_API_KEY manquante dans l\'environnement.');
+            }
+            this.apiKey = apiKey;
+            // NVIDIA NIM expose un endpoint OpenAI-compat : /v1/chat/completions
+            this.baseURL = process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1';
+            this.extraHeaders = {};
+            this.provider = 'nvidia';
         } else if (provider === 'openrouter') {
             const apiKey = process.env.OPENROUTER_API_KEY;
             if (!apiKey) {
@@ -166,6 +176,7 @@ class AIService {
         if (this.provider === 'gemini') return 'gemini-2.5-flash-lite';
         if (this.provider === 'groq') return 'llama-3.3-70b-versatile';
         if (this.provider === 'cerebras') return 'llama3.1-8b'; // dispo sur free tier (vérifié via /v1/models)
+        if (this.provider === 'nvidia') return process.env.NVIDIA_MODEL || 'qwen/qwen4-35b-a3b';
         if (this.provider === 'openrouter') return 'openai/gpt-4o-mini';
         return 'gpt-4o-mini';
     }
@@ -207,6 +218,12 @@ class AIService {
                 model: 'llama3.1-8b',
                 headers: {},
             },
+            nvidia: {
+                url: (process.env.NVIDIA_BASE_URL || 'https://integrate.api.nvidia.com/v1') + '/chat/completions',
+                key: process.env.NVIDIA_API_KEY,
+                model: process.env.NVIDIA_MODEL || 'qwen/qwen4-35b-a3b',
+                headers: {},
+            },
             openrouter: {
                 url: (process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1') + '/chat/completions',
                 key: process.env.OPENROUTER_API_KEY,
@@ -239,7 +256,7 @@ class AIService {
         // de secours, sans doublon ni clé absente. Avant, generateReply ignorait
         // config.aiProvider et forçait toujours groq→openrouter→openrouter :
         // gemini/cerebras/openai étaient morts malgré leur configuration.
-        const order = [this.provider, 'groq', 'openrouter', 'agentrouter'];
+        const order = [this.provider, 'groq', 'nvidia', 'openrouter', 'agentrouter'];
         const seen = new Set();
         const providersList = [];
         for (const name of order) {
