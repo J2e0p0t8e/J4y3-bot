@@ -28,6 +28,30 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 FFMPEG_BIN = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or "ffmpeg"
 
 
+def _cookiefile():
+    """
+    Retourne un chemin de fichier cookies pour yt-dlp, ou None.
+    Sert a contourner le "Sign in to confirm you're not a bot" de YouTube sur
+    les IP de datacenter (Render) :
+      - YTDLP_COOKIES_FILE : chemin d'un cookies.txt deja present ;
+      - YTDLP_COOKIES      : contenu brut d'un cookies.txt (format Netscape),
+        pratique en variable d'environnement. Ecrit dans un fichier temporaire.
+    """
+    p = os.environ.get("YTDLP_COOKIES_FILE")
+    if p and os.path.exists(p):
+        return p
+    raw = os.environ.get("YTDLP_COOKIES")
+    if raw and raw.strip():
+        import tempfile
+        # Autorise un contenu colle sur une seule ligne avec des \n litteraux.
+        contenu = raw.replace("\\n", "\n")
+        fd, chemin = tempfile.mkstemp(prefix="ytc_", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(contenu)
+        return chemin
+    return None
+
+
 def assainir_nom_fichier(nom: str) -> str:
     """Nettoie le titre pour créer un nom de fichier Windows valide."""
     nom_propre = re.sub(r'[\\/*?:"<>|]', "", nom).strip()
@@ -432,6 +456,20 @@ def telecharger(
     # ffmpeg explicite (Render n'a pas de ffmpeg systeme -> binaire ffmpeg-static).
     if FFMPEG_BIN and FFMPEG_BIN != "ffmpeg":
         opts["ffmpeg_location"] = FFMPEG_BIN
+
+    # Cookies YouTube (contourne "Sign in to confirm you're not a bot" sur les
+    # IP datacenter type Render). Fournis via YTDLP_COOKIES / YTDLP_COOKIES_FILE.
+    cookie_path = _cookiefile()
+    if cookie_path:
+        opts["cookiefile"] = cookie_path
+
+    # Choix du/des clients YouTube (optionnel). Certains clients passent mieux
+    # sur serveur. Ex: YTDLP_PLAYER_CLIENT="default,web_safari,android".
+    player_client = os.environ.get("YTDLP_PLAYER_CLIENT", "").strip()
+    if player_client:
+        clients = [c.strip() for c in player_client.split(",") if c.strip()]
+        if clients:
+            opts["extractor_args"] = {"youtube": {"player_client": clients}}
 
     if format_choisi == "mp3":
         opts["format"] = "bestaudio/best"

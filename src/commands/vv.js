@@ -4,6 +4,13 @@ import { isOwner } from "../services/authService.js";
 import { globalCache } from "../utils/cache.js";
 import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from "../utils/viewonce.js";
 import { uploadBinary, isConfigured } from "../services/cloudinary.js";
+import { recallMessage } from "../utils/messageStore.js";
+
+// Vrai si la Vue Unique détectée porte une mediaKey exploitable.
+function aUneCle(hit) {
+  const mk = hit?.mediaParent?.[hit?.mediaType]?.mediaKey;
+  return !!(mk && mk.length);
+}
 
 export default {
   name: "vv",
@@ -42,9 +49,27 @@ export default {
       }, { quoted: msg });
     }
 
-    const hit = findViewOnce(quoted);
+    let hit = findViewOnce(quoted);
+
+    // Le message CITÉ est souvent tronqué par WhatsApp (pas de mediaKey) →
+    // "Cannot derive from empty media key". On récupère alors le message
+    // ORIGINAL complet depuis le cache du bot (via son stanzaId), qui lui
+    // contient la vraie mediaKey.
+    const stanzaId = contextInfo?.stanzaId;
+    if (!aUneCle(hit) && stanzaId) {
+      const original = recallMessage({ id: stanzaId });
+      const hitOriginal = original ? findViewOnce(original) : null;
+      if (aUneCle(hitOriginal)) hit = hitOriginal;
+    }
+
     if (!hit) {
       return await sock.sendMessage(remoteJid, { text: "❌ Le message cité n'est pas une Vue Unique valide." }, { quoted: msg });
+    }
+
+    if (!aUneCle(hit)) {
+      return await sock.sendMessage(remoteJid, {
+        text: "❌ Clé média introuvable pour cette Vue Unique. Le bot a peut-être redémarré après réception — renvoie la Vue Unique puis réessaie `" + config.prefix + "vv`.",
+      }, { quoted: msg });
     }
 
     // Déduplication par mediaKey (robuste multi-appareils LID/PN).
