@@ -1,10 +1,10 @@
 import { config, getOwnerJid } from "../config.js";
 import { log } from "../utils/logger.js";
 import { isOwner } from "../services/authService.js";
-import { globalCache } from "../utils/cache.js";
 import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from "../utils/viewonce.js";
 import { uploadBinary, isConfigured } from "../services/cloudinary.js";
 import { recallMessage } from "../utils/messageStore.js";
+import { getViewOnce } from "../utils/viewOnceStore.js";
 
 // Vrai si la Vue Unique détectée porte une mediaKey exploitable.
 function aUneCle(hit) {
@@ -49,58 +49,64 @@ export default {
       }, { quoted: msg });
     }
 
-    let hit = findViewOnce(quoted);
-
-    // Le message CITÉ est souvent tronqué par WhatsApp (pas de mediaKey) →
-    // "Cannot derive from empty media key". On récupère alors le message
-    // ORIGINAL complet depuis le cache du bot (via son stanzaId), qui lui
-    // contient la vraie mediaKey.
     const stanzaId = contextInfo?.stanzaId;
-    if (!aUneCle(hit) && stanzaId) {
-      const original = recallMessage({ id: stanzaId });
-      const hitOriginal = original ? findViewOnce(original) : null;
-      if (aUneCle(hitOriginal)) hit = hitOriginal;
-    }
-
-    if (!hit) {
-      return await sock.sendMessage(remoteJid, { text: "❌ Le message cité n'est pas une Vue Unique valide." }, { quoted: msg });
-    }
-
-    if (!aUneCle(hit)) {
-      return await sock.sendMessage(remoteJid, {
-        text: "❌ Clé média introuvable pour cette Vue Unique. Le bot a peut-être redémarré après réception — renvoie la Vue Unique puis réessaie `" + config.prefix + "vv`.",
-      }, { quoted: msg });
-    }
-
-    // Déduplication par mediaKey (robuste multi-appareils LID/PN).
-    const dedupKey = mediaKeyOf(hit.mediaParent, hit.mediaType);
-    if (dedupKey) {
-      if (globalCache.has(dedupKey)) return;
-      globalCache.add(dedupKey);
-    }
+    let hit = findViewOnce(quoted);
+    const quotedKey = hit ? mediaKeyOf(hit.mediaParent, hit.mediaType) : null;
 
     const isVv2 = body.toLowerCase().includes("vv2");
     if (isVv2 && !isSenderOwner) {
       return await sock.sendMessage(remoteJid, { text: "🚫 Le renvoi privé (!vv2) est réservé au propriétaire." }, { quoted: msg });
     }
 
-    const fakeMsg = {
-      key: {
-        remoteJid,
-        id: contextInfo.stanzaId,
-        participant: contextInfo.participant || null,
-      },
-      message: hit.mediaParent,
-    };
-
     try {
       await sock.sendMessage(remoteJid, { react: { text: "⏳", key: msg.key } });
 
-      const buffer = await downloadViewOnce(sock, fakeMsg, hit.mediaParent);
+      // Récupération du média en 3 niveaux de robustesse :
+      let buffer = null;
+      let mediaType = hit?.mediaType || null;
+      let originalCaption = "";
 
-      const originalCaption = hit.mediaParent[hit.mediaType]?.caption
-        ? String(hit.mediaParent[hit.mediaType].caption)
-        : "";
+      // 1) PRIORITÉ : média déjà déchiffré par la capture auto à la réception.
+      //    (le plus fiable : marche même si le message cité est tronqué)
+      const cached = getViewOnce({ id: stanzaId, mediaKey: quotedKey });
+      if (cached) {
+        buffer = cached.buffer;
+        mediaType = cached.mediaType;
+        originalCaption = cached.caption || "";
+        log.info("[VV] Servi depuis le cache de capture auto.");
+      } else {
+        // 2) Sinon : récupérer la mediaKey via le message ORIGINAL en cache,
+        //    puis télécharger (le message cité est souvent tronqué).
+        if (!aUneCle(hit) && stanzaId) {
+          const original = recallMessage({ id: stanzaId });
+          const hitOriginal = original ? findViewOnce(original) : null;
+          if (aUneCle(hitOriginal)) hit = hitOriginal;
+        }
+
+        if (!hit) {
+          await sock.sendMessage(remoteJid, { react: { text: "❌", key: msg.key } });
+          return await sock.sendMessage(remoteJid, { text: "❌ Le message cité n'est pas une Vue Unique valide." }, { quoted: msg });
+        }
+        if (!aUneCle(hit)) {
+          await sock.sendMessage(remoteJid, { react: { text: "❌", key: msg.key } });
+          return await sock.sendMessage(remoteJid, {
+            text: "❌ Clé média introuvable. La Vue Unique a été reçue avant le dernier démarrage du bot. Active `" + config.prefix + "vv on` (capture auto) : les prochaines seront récupérées automatiquement.",
+          }, { quoted: msg });
+        }
+
+        mediaType = hit.mediaType;
+        originalCaption = hit.mediaParent[hit.mediaType]?.caption ? String(hit.mediaParent[hit.mediaType].caption) : "";
+        const fakeMsg = {
+          key: { remoteJid, id: stanzaId, participant: contextInfo.participant || null },
+          message: hit.mediaParent,
+        };
+        buffer = await downloadViewOnce(sock, fakeMsg, hit.mediaParent);
+      }
+
+      if (!Buffer.isBuffer(buffer) || !buffer.length) {
+        throw new Error("média vide après téléchargement");
+      }
+
       const caption = originalCaption
         ? `👁️ *VUE UNIQUE DÉCODÉE*\n\n📝 *Légende :* ${originalCaption}`
         : "👁️ *VUE UNIQUE DÉCODÉE*";
@@ -111,13 +117,13 @@ export default {
         const ownerJid = getOwnerJid();
         if (!ownerJid) throw new Error("Numéro propriétaire non configuré.");
         linkDest = ownerJid;
-        await sendMediaBuffer((jid, payload) => sock.sendMessage(jid, payload), ownerJid, hit.mediaType, buffer, caption);
+        await sendMediaBuffer((jid, payload) => sock.sendMessage(jid, payload), ownerJid, mediaType, buffer, caption);
       } else {
         // Révélation directe dans la discussion courante.
         await sendMediaBuffer(
           (jid, payload, opts) => sock.sendMessage(jid, payload, opts),
           remoteJid,
-          hit.mediaType,
+          mediaType,
           buffer,
           caption,
           { quoted: msg }

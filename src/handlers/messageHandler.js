@@ -6,6 +6,7 @@ import { isUserAuthorized, isOwner } from "../services/authService.js";
 import { getGroupMetadata, isGroupAdmin } from "../utils/group.js";
 import { globalCache } from "../utils/cache.js";
 import { findViewOnce, mediaKeyOf, downloadViewOnce, sendMediaBuffer } from "../utils/viewonce.js";
+import { storeViewOnce } from "../utils/viewOnceStore.js";
 import { sendWithHumanDelay } from "../utils/stealth.js";
 import AIService from "../services/aiService.js";
 import { botReady } from "../connection.js";
@@ -51,6 +52,16 @@ async function handleViewOnceCapture(sock, msg, remoteJid, participantJid) {
     log.info(`[VIEW-ONCE] 👁️ Vue unique reçue de +${senderNumber} (${isGroupChat ? "Groupe" : "Privé"}) — transfert DM.`);
 
     const buffer = await downloadViewOnce(sock, msg, hit.mediaParent);
+
+    // Mémorise le média déchiffré pour que `!vv` puisse le resservir plus tard
+    // (même sur un message cité tronqué sans mediaKey).
+    storeViewOnce({
+      id: msg.key?.id,
+      mediaKey: mediaKeyOf(hit.mediaParent, hit.mediaType),
+      mediaType: hit.mediaType,
+      buffer,
+      caption: hit.mediaParent?.[hit.mediaType]?.caption ? String(hit.mediaParent[hit.mediaType].caption) : "",
+    });
 
     let sourceLabel = "Discussion privée";
     if (isGroupChat) {
